@@ -1,0 +1,10 @@
+<svg viewBox="0 0 150 30" xmlns="http://www.w3.org/2000/svg">
+  <!-- Frame Luar -->
+  <rect x="2" y="2" width="146" height="26" rx="3" fill="#334155" stroke="#0F172A" stroke-width="2"/>
+  <!-- Panel Kaca Tetap (Fixed Panel) -->
+  <rect x="6" y="6" width="70" height="8" rx="1.5" fill="#BAE6FD" stroke="#0284C7" stroke-width="1.5"/>
+  <!-- Panel Kaca Geser (Sliding Panel) -->
+  <rect x="74" y="16" width="70" height="8" rx="1.5" fill="#38BDF8" stroke="#0284C7" stroke-width="1.5"/>
+  <!-- Panah Arah Geser -->
+  <path d="M 105 20 L 115 20 M 111 17 L 115 20 L 111 23" stroke="#0F172A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -11,6 +11,8 @@ import {
   getDeviceCommandHistory,
   getDeviceProviderState,
   listFloorPlanDevicesEnriched,
+  listDeviceProviders,
+  testDeviceConnection,
 } from '../controllers/device.controller.js';
 import {
   getDeviceState,
@@ -24,6 +26,7 @@ export const deviceRouter = Router();
 export const floorPlanDevicesRouter = Router({ mergeParams: true });
 
 // Mounted under /api/devices
+deviceRouter.get('/providers', listDeviceProviders);
 deviceRouter.get('/:id', validateUuidParam('id'), getDeviceById);
 deviceRouter.patch('/:id', validateUuidParam('id'), updateDevice);
 deviceRouter.patch('/:id/configuration', validateUuidParam('id'), updateDeviceConfiguration);
@@ -37,6 +40,7 @@ deviceRouter.post('/:id/control', validateUuidParam('id'), commandAndUploadLimit
 
 // Standardized Command & Provider Layer Endpoints (Phase 6)
 deviceRouter.post('/:id/command', validateUuidParam('id'), commandAndUploadLimiter, executeStandardizedCommand);
+deviceRouter.post('/:id/test-connection', validateUuidParam('id'), testDeviceConnection);
 deviceRouter.get('/:id/commands', validateUuidParam('id'), getDeviceCommandHistory);
 deviceRouter.get('/:id/provider-state', validateUuidParam('id'), getDeviceProviderState);
 

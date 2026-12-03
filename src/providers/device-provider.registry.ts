@@ -5,6 +5,8 @@ import {
   ProviderHealthCheck,
 } from './device-provider.types.js';
 import { VirtualDeviceProvider } from './virtual/virtual-device.provider.js';
+import { HomeAssistantProvider } from './hardware/home-assistant.provider.js';
+import { HttpWebhookProvider } from './hardware/http-webhook.provider.js';
 
 /**
  * PHASE 6: VIRTUAL DEVICE PROVIDER REGISTRY
@@ -16,8 +18,10 @@ export class DeviceProviderRegistry {
   private isInitialized = false;
 
   private constructor() {
-    // Automatically register default Virtual Device Provider
+    // Register default Virtual Simulator + Real Hardware Protocol Drivers
     this.registerProvider(new VirtualDeviceProvider());
+    this.registerProvider(new HomeAssistantProvider());
+    this.registerProvider(new HttpWebhookProvider());
   }
 
   public static getInstance(): DeviceProviderRegistry {

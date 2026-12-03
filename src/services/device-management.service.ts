@@ -291,5 +291,50 @@ export class DeviceManagementService {
 
     return count;
   }
+
+  /**
+   * Lists all registered IoT providers (VIRTUAL, HOME_ASSISTANT, HTTP_WEBHOOK, etc.)
+   */
+  static listRegisteredProviders() {
+    return this.registry.getAllStatuses();
+  }
+
+  /**
+   * Tests live connection to a device's configured (or candidate) hardware provider
+   */
+  static async testDeviceConnection(
+    deviceId: string,
+    override?: { providerType?: string; providerConfig?: Record<string, any> }
+  ) {
+    const device = await prisma.device.findUnique({ where: { id: deviceId } });
+    if (!device) {
+      throw new Error(`Device with id '${deviceId}' not found.`);
+    }
+
+    const targetType = (override?.providerType || device.providerType || 'VIRTUAL').trim().toUpperCase();
+    const targetConfig = override?.providerConfig || (device.providerConfig as Record<string, any>) || {};
+
+    if (targetType === 'VIRTUAL') {
+      return {
+        ok: true,
+        providerType: 'VIRTUAL',
+        latencyMs: 1,
+        message: 'Mode VIRTUAL (Simulator) aktif dan siap digunakan tanpa perangkat keras fisik.',
+      };
+    }
+
+    const provider = this.registry.getProvider(targetType) as any;
+    if (typeof provider.testConnection === 'function') {
+      return provider.testConnection(targetConfig);
+    }
+
+    const health = await provider.healthCheck();
+    return {
+      ok: health.isHealthy,
+      providerType: targetType,
+      latencyMs: 0,
+      message: health.message,
+    };
+  }
 }
 

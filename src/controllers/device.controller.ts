@@ -225,3 +225,33 @@ export async function listFloorPlanDevicesEnriched(req: Request, res: Response, 
     next(err);
   }
 }
+
+export async function listDeviceProviders(_req: Request, res: Response, next: NextFunction) {
+  try {
+    const providers = DeviceManagementService.listRegisteredProviders();
+    res.json({
+      success: true,
+      data: providers,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function testDeviceConnection(req: Request, res: Response, next: NextFunction) {
+  try {
+    const id = req.params.id as string;
+    await PropertyAccessPolicy.assertCanEditDevice(req.user, id);
+    const { providerType, providerConfig } = req.body || {};
+    const result = await DeviceManagementService.testDeviceConnection(id, {
+      providerType,
+      providerConfig,
+    });
+    res.json({
+      success: true,
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}

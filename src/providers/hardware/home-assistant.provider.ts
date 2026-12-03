@@ -1,0 +1,399 @@
+import { prisma } from '../../services/db.service.js';
+import {
+  IDeviceProvider,
+  DeviceProviderState,
+  StandardizedDeviceCommand,
+  DeviceCommandResult,
+  ProviderStatus,
+  ProviderHealthCheck,
+} from '../device-provider.types.js';
+
+export interface HomeAssistantProviderConfig {
+  baseUrl?: string;
+  accessToken?: string;
+  entityId?: string;
+  controlMode?: 'DIRECT' | 'POWER_PROXY';
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  providerType: string;
+  latencyMs: number;
+  message: string;
+  remoteState?: string;
+  attributes?: Record<string, any>;
+}
+
+/**
+ * HOME ASSISTANT BRIDGE PROVIDER
+ * Connects to any Home Assistant instance via REST API (/api/states & /api/services),
+ * enabling multi-brand control (Tuya, Bardi, Smart Life, Sonoff, Zigbee, ESPHome)
+ * and Smart Plug POWER_PROXY control for legacy appliances.
+ */
+export class HomeAssistantProvider implements IDeviceProvider {
+  public readonly providerType = 'HOME_ASSISTANT';
+  public readonly name = 'Home Assistant Bridge (Tuya / Zigbee / Multi-Brand)';
+  public readonly isHardware = true;
+
+  private isInitialized = false;
+  private isRunning = false;
+  private startedAt: Date | null = null;
+  private activeErrors = 0;
+  private lastError: string | null = null;
+
+  public async initialize(): Promise<void> {
+    this.isInitialized = true;
+  }
+
+  public async start(): Promise<void> {
+    if (!this.isInitialized) await this.initialize();
+    this.isRunning = true;
+    this.startedAt = new Date();
+  }
+
+  public async stop(): Promise<void> {
+    this.isRunning = false;
+  }
+
+  private normalizeBaseUrl(url: string): string {
+    return url.trim().replace(/\/+$/, '');
+  }
+
+  private async fetchWithTimeout(
+    url: string,
+    options: RequestInit,
+    timeoutMs: number = 6000
+  ): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Tests connectivity to Home Assistant API & optionally checks a specific entity_id.
+   */
+  public async testConnection(config: HomeAssistantProviderConfig): Promise<ConnectionTestResult> {
+    const start = Date.now();
+    const baseUrl = config.baseUrl ? this.normalizeBaseUrl(config.baseUrl) : '';
+    const token = (config.accessToken || '').trim();
+    const entityId = (config.entityId || '').trim();
+
+    if (!baseUrl) {
+      return {
+        ok: false,
+        providerType: this.providerType,
+        latencyMs: 0,
+        message: 'Base URL Home Assistant belum diisi (contoh: http://192.168.1.50:8123).',
+      };
+    }
+    if (!token) {
+      return {
+        ok: false,
+        providerType: this.providerType,
+        latencyMs: 0,
+        message: 'Long-Lived Access Token Home Assistant belum diisi.',
+      };
+    }
+
+    const endpoint = entityId
+      ? `${baseUrl}/api/states/${encodeURIComponent(entityId)}`
+      : `${baseUrl}/api/`;
+
+    try {
+      const resp = await this.fetchWithTimeout(endpoint, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      const latencyMs = Date.now() - start;
+
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => '');
+        return {
+          ok: false,
+          providerType: this.providerType,
+          latencyMs,
+          message:
+            resp.status === 401
+              ? 'Token Home Assistant tidak valid atau kadaluarsa (HTTP 401).'
+              : resp.status === 404 && entityId
+              ? `Entity '${entityId}' tidak ditemukan di Home Assistant (HTTP 404).`
+              : `Home Assistant merespons HTTP ${resp.status}: ${text || resp.statusText}`,
+        };
+      }
+
+      const json = (await resp.json()) as Record<string, any>;
+      if (entityId) {
+        return {
+          ok: true,
+          providerType: this.providerType,
+          latencyMs,
+          message: `Terhubung ke entity '${entityId}' (status: ${json.state}).`,
+          remoteState: json.state,
+          attributes: json.attributes || {},
+        };
+      }
+
+      return {
+        ok: true,
+        providerType: this.providerType,
+        latencyMs,
+        message: `Terhubung ke Home Assistant API (${json.message || 'OK'}).`,
+      };
+    } catch (err: any) {
+      const latencyMs = Date.now() - start;
+      const reason =
+        err?.name === 'AbortError'
+          ? 'Koneksi timeout (> 6 detik). Pastikan server backend satu jaringan dengan Home Assistant.'
+          : err?.message || 'Gagal menghubungi Home Assistant.';
+      return {
+        ok: false,
+        providerType: this.providerType,
+        latencyMs,
+        message: reason,
+      };
+    }
+  }
+
+  public async getDeviceState(deviceId: string): Promise<DeviceProviderState> {
+    const device = await prisma.device.findUnique({ where: { id: deviceId } });
+    if (!device) {
+      throw new Error(`Device '${deviceId}' not found.`);
+    }
+
+    const pConfig = (device.providerConfig as HomeAssistantProviderConfig) || {};
+    const existingCfg = (device.configuration as Record<string, any>) || {};
+
+    if (!pConfig.baseUrl || !pConfig.accessToken || !pConfig.entityId) {
+      return {
+        deviceId: device.id,
+        providerType: this.providerType,
+        connectionStatus: 'OFFLINE',
+        status: device.status,
+        configuration: existingCfg,
+        lastSeenAt: device.lastSeenAt || device.updatedAt,
+        isSimulated: false,
+        metadata: {
+          error: 'Konfigurasi Home Assistant (baseUrl / accessToken / entityId) belum lengkap.',
+          controlMode: pConfig.controlMode || 'DIRECT',
+        },
+      };
+    }
+
+    const test = await this.testConnection(pConfig);
+    if (!test.ok) {
+      this.activeErrors++;
+      this.lastError = test.message;
+      return {
+        deviceId: device.id,
+        providerType: this.providerType,
+        connectionStatus: 'OFFLINE',
+        status: device.status,
+        configuration: existingCfg,
+        lastSeenAt: device.lastSeenAt || device.updatedAt,
+        isSimulated: false,
+        metadata: { error: test.message, controlMode: pConfig.controlMode || 'DIRECT' },
+      };
+    }
+
+    const remoteState = (test.remoteState || '').toLowerCase();
+    const attrs = test.attributes || {};
+    const isOn = !['off', 'unavailable', 'unknown', 'unlocked'].includes(remoteState);
+    const nextConfig: Record<string, any> = {
+      ...existingCfg,
+      power: remoteState === 'locked' ? existingCfg.power : isOn,
+      ...(remoteState === 'locked' || remoteState === 'unlocked'
+        ? { lockState: remoteState.toUpperCase() }
+        : {}),
+      ...(attrs.temperature !== undefined ? { temperature: attrs.temperature } : {}),
+      ...(attrs.brightness !== undefined
+        ? { brightness: Math.round((attrs.brightness / 255) * 100) }
+        : {}),
+    };
+    const nextStatus =
+      remoteState === 'locked'
+        ? 'LOCKED'
+        : remoteState === 'unlocked'
+        ? 'UNLOCKED'
+        : isOn
+        ? 'ON'
+        : 'OFF';
+
+    await prisma.device.update({
+      where: { id: deviceId },
+      data: {
+        status: nextStatus,
+        configuration: nextConfig,
+        connectionStatus: 'ONLINE',
+        lastSeenAt: new Date(),
+      },
+    });
+
+    return {
+      deviceId: device.id,
+      providerType: this.providerType,
+      connectionStatus: 'ONLINE',
+      status: nextStatus,
+      configuration: nextConfig,
+      lastSeenAt: new Date(),
+      isSimulated: false,
+      metadata: {
+        entityId: pConfig.entityId,
+        controlMode: pConfig.controlMode || 'DIRECT',
+        remoteState: test.remoteState,
+      },
+    };
+  }
+
+  public async executeCommand(
+    deviceId: string,
+    command: StandardizedDeviceCommand
+  ): Promise<DeviceCommandResult> {
+    const device = await prisma.device.findUnique({ where: { id: deviceId } });
+    if (!device) {
+      throw new Error(`Device '${deviceId}' not found.`);
+    }
+
+    const pConfig = (device.providerConfig as HomeAssistantProviderConfig) || {};
+    const existingCfg = (device.configuration as Record<string, any>) || {};
+    const baseUrl = pConfig.baseUrl ? this.normalizeBaseUrl(pConfig.baseUrl) : '';
+    const token = (pConfig.accessToken || '').trim();
+    const entityId = (pConfig.entityId || '').trim();
+    const controlMode = pConfig.controlMode || 'DIRECT';
+
+    if (!baseUrl || !token || !entityId) {
+      throw new Error(
+        'Konfigurasi Home Assistant belum lengkap (isi Base URL, Access Token, dan Entity ID terlebih dahulu).'
+      );
+    }
+
+    const domain = entityId.includes('.') ? entityId.split('.')[0] : 'switch';
+    const cmdType = (command.commandType || '').toUpperCase();
+    const payload = command.payload || {};
+
+    let service = '';
+    const serviceData: Record<string, any> = { entity_id: entityId };
+    const nextConfig: Record<string, any> = { ...existingCfg };
+    let nextStatus = device.status;
+
+    if (cmdType === 'SET_POWER' || cmdType === 'TURN_ON' || cmdType === 'TURN_OFF' || cmdType === 'TOGGLE_POWER') {
+      const targetPower =
+        cmdType === 'TURN_ON'
+          ? true
+          : cmdType === 'TURN_OFF'
+          ? false
+          : cmdType === 'TOGGLE_POWER'
+          ? !(existingCfg.power ?? device.status === 'ON')
+          : Boolean(payload.power);
+
+      service = targetPower ? 'turn_on' : 'turn_off';
+      nextConfig.power = targetPower;
+      nextStatus = targetPower ? 'ON' : 'OFF';
+    } else if (controlMode === 'POWER_PROXY') {
+      throw new Error(
+        `Perangkat ini menggunakan mode Smart Plug (POWER_PROXY) sehingga hanya mendukung kontrol ON/OFF, bukan '${cmdType}'.`
+      );
+    } else if (cmdType === 'SET_BRIGHTNESS') {
+      const brightness = Math.max(0, Math.min(100, Number(payload.brightness ?? 100)));
+      service = brightness > 0 ? 'turn_on' : 'turn_off';
+      if (brightness > 0) serviceData.brightness_pct = brightness;
+      nextConfig.brightness = brightness;
+      nextConfig.power = brightness > 0;
+      nextStatus = brightness > 0 ? 'ON' : 'OFF';
+    } else if (cmdType === 'SET_TEMPERATURE') {
+      const temp = Number(payload.temperature ?? 24);
+      service = domain === 'climate' ? 'set_temperature' : 'turn_on';
+      if (domain === 'climate') serviceData.temperature = temp;
+      nextConfig.temperature = temp;
+      nextConfig.power = true;
+      nextStatus = 'ON';
+    } else if (cmdType === 'LOCK' || cmdType === 'UNLOCK' || cmdType === 'TOGGLE_LOCK') {
+      const targetLock =
+        cmdType === 'LOCK'
+          ? true
+          : cmdType === 'UNLOCK'
+          ? false
+          : existingCfg.lockState !== 'LOCKED';
+      service = domain === 'lock' ? (targetLock ? 'lock' : 'unlock') : targetLock ? 'turn_on' : 'turn_off';
+      nextConfig.lockState = targetLock ? 'LOCKED' : 'UNLOCKED';
+      nextStatus = targetLock ? 'LOCKED' : 'UNLOCKED';
+    } else {
+      service = 'turn_on';
+      Object.assign(nextConfig, payload);
+    }
+
+    const endpoint = `${baseUrl}/api/services/${encodeURIComponent(domain)}/${encodeURIComponent(service)}`;
+
+    const resp = await this.fetchWithTimeout(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(serviceData),
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      this.activeErrors++;
+      this.lastError = `HTTP ${resp.status}: ${errText || resp.statusText}`;
+      throw new Error(`Home Assistant menolak perintah (${this.lastError})`);
+    }
+
+    await prisma.device.update({
+      where: { id: deviceId },
+      data: {
+        status: nextStatus,
+        configuration: nextConfig,
+        connectionStatus: 'ONLINE',
+        integrationStatus: 'ONLINE',
+        lastSeenAt: new Date(),
+      },
+    });
+
+    return {
+      commandId: command.id || `ha-cmd-${Date.now()}`,
+      deviceId,
+      status: 'SUCCESS',
+      appliedConfig: nextConfig,
+      resultingStatus: nextStatus,
+      completedAt: new Date(),
+    };
+  }
+
+  public getStatus(): ProviderStatus {
+    return {
+      providerType: this.providerType,
+      name: this.name,
+      isInitialized: this.isInitialized,
+      isRunning: this.isRunning,
+      isHardware: this.isHardware,
+      managedDevicesCount: 0,
+      activeErrors: this.activeErrors,
+      lastError: this.lastError,
+      startedAt: this.startedAt,
+      metadata: {
+        protocol: 'Home Assistant REST API',
+        supportsPowerProxy: true,
+      },
+    };
+  }
+
+  public async healthCheck(): Promise<ProviderHealthCheck> {
+    return {
+      providerType: this.providerType,
+      isHealthy: this.isInitialized,
+      message: this.isInitialized
+        ? 'Home Assistant Bridge Provider siap menerima konfigurasi entity per perangkat.'
+        : 'Home Assistant Bridge Provider belum diinisialisasi.',
+      timestamp: new Date(),
+    };
+  }
+}

@@ -22,6 +22,8 @@ export interface CreateDeviceDto {
   manualRoomName?: string;
   roomId?: string | null;
   configuration?: any;
+  providerType?: string;
+  providerConfig?: any;
   integrationStatus?: string;
   status?: string;
 }
@@ -40,6 +42,8 @@ export interface UpdateDeviceDto {
   manualRoomName?: string | null;
   roomId?: string | null;
   configuration?: any;
+  providerType?: string;
+  providerConfig?: any;
   integrationStatus?: string;
   status?: string;
 }
@@ -341,6 +345,8 @@ export class DeviceService {
         ...(data.catalogItemId !== undefined && { catalogItemId: data.catalogItemId }),
         ...(data.status !== undefined && { status: data.status }),
         ...(data.integrationStatus !== undefined && { integrationStatus: data.integrationStatus }),
+        ...(data.providerType !== undefined && { providerType: data.providerType }),
+        ...(data.providerConfig !== undefined && { providerConfig: data.providerConfig }),
         x: posX,
         y: posY,
         normalizedX: normX,

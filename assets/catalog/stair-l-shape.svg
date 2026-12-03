@@ -1,0 +1,17 @@
+<svg viewBox="0 0 110 130" xmlns="http://www.w3.org/2000/svg">
+  <!-- Upper run + Landing -->
+  <path d="M 2 2 L 108 2 L 108 52 L 52 52 L 52 128 L 2 128 Z" fill="#F8FAFC" stroke="#334155" stroke-width="2"/>
+  <!-- Lower treads -->
+  <line x1="2" y1="65" x2="52" y2="65" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="2" y1="78" x2="52" y2="78" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="2" y1="91" x2="52" y2="91" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="2" y1="104" x2="52" y2="104" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="2" y1="117" x2="52" y2="117" stroke="#64748B" stroke-width="1.2"/>
+  <!-- Upper treads -->
+  <line x1="52" y1="2" x2="52" y2="52" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="65" y1="2" x2="65" y2="52" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="78" y1="2" x2="78" y2="52" stroke="#64748B" stroke-width="1.2"/>
+  <line x1="91" y1="2" x2="91" y2="52" stroke="#64748B" stroke-width="1.2"/>
+  <!-- Direction Arrow -->
+  <path d="M 27 118 L 27 27 L 98 27 M 89 20 L 100 27 L 89 34" fill="none" stroke="#4F46E5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

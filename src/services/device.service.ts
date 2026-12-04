@@ -7,6 +7,7 @@ import {
   DEVICE_TYPE_ALIASES,
 } from '../constants/device-capabilities.js';
 import { DeviceCatalogService } from './device-catalog.service.js';
+import { DeviceProviderRegistry } from '../providers/device-provider.registry.js';
 
 export interface CreateDeviceDto {
   name?: string;
@@ -364,6 +365,32 @@ export class DeviceService {
         catalogItem: true,
       },
     });
+
+    // Immediately sync live state from hardware provider when integration config is saved
+    if (
+      (data.providerType !== undefined || data.providerConfig !== undefined) &&
+      updated.providerType &&
+      updated.providerType !== 'VIRTUAL'
+    ) {
+      try {
+        const provider = DeviceProviderRegistry.getInstance().getProviderForDevice(updated) as any;
+        if (typeof provider.refreshSubscriptions === 'function') {
+          await provider.refreshSubscriptions();
+        }
+        await provider.getDeviceState(updated.id);
+        const synced = await prisma.device.findUnique({
+          where: { id },
+          include: {
+            room: true,
+            floor: true,
+            catalogItem: true,
+          },
+        });
+        if (synced) return synced;
+      } catch (syncErr: any) {
+        console.warn(`⚠️ [DeviceService] Initial hardware sync warning for '${id}':`, syncErr?.message);
+      }
+    }
 
     return updated;
   }

@@ -40,6 +40,7 @@ export class HomeAssistantProvider implements IDeviceProvider {
   private startedAt: Date | null = null;
   private activeErrors = 0;
   private lastError: string | null = null;
+  private syncInterval: ReturnType<typeof setInterval> | null = null;
 
   public async initialize(): Promise<void> {
     this.isInitialized = true;
@@ -49,10 +50,28 @@ export class HomeAssistantProvider implements IDeviceProvider {
     if (!this.isInitialized) await this.initialize();
     this.isRunning = true;
     this.startedAt = new Date();
+    if (!this.syncInterval) {
+      this.syncInterval = setInterval(() => {
+        this.syncManagedDevices().catch(() => {});
+      }, 5000);
+    }
   }
 
   public async stop(): Promise<void> {
     this.isRunning = false;
+    if (this.syncInterval) {
+      clearInterval(this.syncInterval);
+      this.syncInterval = null;
+    }
+  }
+
+  private async syncManagedDevices(): Promise<void> {
+    const devs = await prisma.device.findMany({
+      where: { providerType: this.providerType },
+      select: { id: true },
+    });
+    if (devs.length === 0) return;
+    await Promise.allSettled(devs.map((d) => this.getDeviceState(d.id)));
   }
 
   private normalizeBaseUrl(url: string): string {
@@ -191,6 +210,14 @@ export class HomeAssistantProvider implements IDeviceProvider {
     if (!test.ok) {
       this.activeErrors++;
       this.lastError = test.message;
+      if (device.connectionStatus !== 'OFFLINE') {
+        await prisma.device
+          .update({
+            where: { id: deviceId },
+            data: { connectionStatus: 'OFFLINE' },
+          })
+          .catch(() => {});
+      }
       return {
         deviceId: device.id,
         providerType: this.providerType,
@@ -232,6 +259,7 @@ export class HomeAssistantProvider implements IDeviceProvider {
         status: nextStatus,
         configuration: nextConfig,
         connectionStatus: 'ONLINE',
+        integrationStatus: 'INTEGRATED',
         lastSeenAt: new Date(),
       },
     });

@@ -7,6 +7,7 @@ import {
 import { VirtualDeviceProvider } from './virtual/virtual-device.provider.js';
 import { HomeAssistantProvider } from './hardware/home-assistant.provider.js';
 import { HttpWebhookProvider } from './hardware/http-webhook.provider.js';
+import { MqttProvider } from './hardware/mqtt.provider.js';
 
 /**
  * PHASE 6: VIRTUAL DEVICE PROVIDER REGISTRY
@@ -22,6 +23,7 @@ export class DeviceProviderRegistry {
     this.registerProvider(new VirtualDeviceProvider());
     this.registerProvider(new HomeAssistantProvider());
     this.registerProvider(new HttpWebhookProvider());
+    this.registerProvider(new MqttProvider());
   }
 
   public static getInstance(): DeviceProviderRegistry {

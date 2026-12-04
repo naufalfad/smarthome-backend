@@ -130,6 +130,8 @@ export class SimulationService {
         type: dev.type,
         status: dev.status,
         integrationStatus: dev.integrationStatus,
+        connectionStatus: dev.connectionStatus,
+        lastSeenAt: dev.lastSeenAt,
         configuration: dev.configuration,
         updatedAt: dev.updatedAt,
         latestTelemetry: readingsByDevice[dev.id] || [],

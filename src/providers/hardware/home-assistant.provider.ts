@@ -239,7 +239,18 @@ export class HomeAssistantProvider implements IDeviceProvider {
       ...(remoteState === 'locked' || remoteState === 'unlocked'
         ? { lockState: remoteState.toUpperCase() }
         : {}),
-      ...(attrs.temperature !== undefined ? { temperature: attrs.temperature } : {}),
+      ...(attrs.temperature !== undefined
+        ? { temperature: attrs.temperature, targetTemperature: attrs.temperature }
+        : {}),
+      ...(attrs.current_temperature !== undefined
+        ? { currentTemperature: attrs.current_temperature }
+        : {}),
+      ...(pConfig.entityId?.startsWith('climate.') &&
+      remoteState &&
+      !['off', 'unavailable', 'unknown'].includes(remoteState)
+        ? { mode: remoteState === 'fan_only' ? 'FAN' : remoteState.toUpperCase() }
+        : {}),
+      ...(attrs.fan_mode !== undefined ? { fanSpeed: String(attrs.fan_mode).toUpperCase() } : {}),
       ...(attrs.brightness !== undefined
         ? { brightness: Math.round((attrs.brightness / 255) * 100) }
         : {}),
@@ -352,6 +363,25 @@ export class HomeAssistantProvider implements IDeviceProvider {
       service = domain === 'lock' ? (targetLock ? 'lock' : 'unlock') : targetLock ? 'turn_on' : 'turn_off';
       nextConfig.lockState = targetLock ? 'LOCKED' : 'UNLOCKED';
       nextStatus = targetLock ? 'LOCKED' : 'UNLOCKED';
+    } else if (domain === 'climate' && payload.mode !== undefined) {
+      const upperMode = String(payload.mode).toUpperCase();
+      if (upperMode === 'OFF') {
+        service = 'turn_off';
+        nextConfig.power = false;
+        nextStatus = 'OFF';
+      } else {
+        service = 'set_hvac_mode';
+        serviceData.hvac_mode = upperMode === 'FAN' ? 'fan_only' : upperMode.toLowerCase();
+        nextConfig.mode = upperMode === 'FAN_ONLY' ? 'FAN' : upperMode;
+        nextConfig.power = true;
+        nextStatus = 'ON';
+      }
+    } else if (domain === 'climate' && payload.fanSpeed !== undefined) {
+      service = 'set_fan_mode';
+      serviceData.fan_mode = String(payload.fanSpeed).toLowerCase();
+      nextConfig.fanSpeed = String(payload.fanSpeed).toUpperCase();
+      nextConfig.power = true;
+      nextStatus = 'ON';
     } else {
       service = 'turn_on';
       Object.assign(nextConfig, payload);

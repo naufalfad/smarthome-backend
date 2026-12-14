@@ -15,6 +15,9 @@ import {
   deleteObject,
   duplicateObject,
   batchUpdateObjects,
+  uploadObjectPanorama,
+  streamObjectPanorama,
+  deleteObjectPanorama,
 } from '../controllers/floor-plan.controller.js';
 import { RoomController } from '../controllers/room.controller.js';
 import { getFloorPlanTelemetry } from '../controllers/simulation.controller.js';
@@ -65,6 +68,15 @@ router.patch('/:id/objects/:objectId', validateUuidParam('id', 'objectId'), upda
 router.delete('/:id/objects/:objectId', validateUuidParam('id', 'objectId'), deleteObject);
 router.post('/:id/objects/:objectId/duplicate', validateUuidParam('id', 'objectId'), duplicateObject);
 router.put('/:id/objects/batch', validateUuidParam('id'), batchUpdateObjects);
+router.post(
+  '/:id/objects/:objectId/panorama',
+  validateUuidParam('id', 'objectId'),
+  commandAndUploadLimiter,
+  uploadFloorPlanBackground.single('image'),
+  uploadObjectPanorama
+);
+router.get('/:id/objects/:objectId/panorama', validateUuidParam('id', 'objectId'), streamObjectPanorama);
+router.delete('/:id/objects/:objectId/panorama', validateUuidParam('id', 'objectId'), deleteObjectPanorama);
 
 export default router;
 

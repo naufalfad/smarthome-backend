@@ -2,7 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { FloorPlanService } from '../services/floor-plan.service.js';
-import { resolveUploadPath, streamFileSecurely } from '../utils/storage-path.util.js';
+import { prisma } from '../services/db.service.js';
+import { resolveUploadPath, streamFileSecurely, ROOT_UPLOADS_DIR } from '../utils/storage-path.util.js';
 import { PropertyAccessPolicy } from '../services/property-access-policy.service.js';
 import { AppError } from '../middlewares/error.middleware.js';
 
@@ -323,6 +324,129 @@ export async function batchUpdateObjects(req: Request, res: Response, next: Next
 
     const results = await FloorPlanService.batchUpdateObjects(floorPlanId, updates);
     res.json({ success: true, data: results });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function uploadObjectPanorama(req: Request, res: Response, next: NextFunction) {
+  try {
+    const floorPlanId = req.params.id as string;
+    const objectId = req.params.objectId as string;
+    await PropertyAccessPolicy.assertCanEditFloorPlan(req.user, floorPlanId);
+
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'Tidak ada file foto 360° yang diunggah.' });
+    }
+
+    const existing = await prisma.floorPlanObject.findFirst({
+      where: { id: objectId, floorPlanId },
+    });
+    if (!existing) {
+      if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      return res.status(404).json({ success: false, message: 'Titik 360° tidak ditemukan pada denah ini.' });
+    }
+
+    const existingProps = (existing.properties as Record<string, any>) || {};
+    // Remove previous panorama file if any
+    if (existingProps.panoramaPath) {
+      const oldAbs = resolveUploadPath(String(existingProps.panoramaPath));
+      if (oldAbs && fs.existsSync(oldAbs)) {
+        try {
+          fs.unlinkSync(oldAbs);
+        } catch {}
+      }
+    }
+
+    const panoramaPath = `uploads/floor-plans/${req.file.filename}`;
+    const panoramaUrl = `/floor-plans/${floorPlanId}/objects/${objectId}/panorama?t=${Date.now()}`;
+
+    const updated = await prisma.floorPlanObject.update({
+      where: { id: objectId },
+      data: {
+        properties: {
+          ...existingProps,
+          panoramaPath,
+          panoramaMimeType: req.file.mimetype,
+          panoramaUrl,
+        },
+      },
+    });
+
+    res.json({
+      success: true,
+      message: 'Foto panorama 360° berhasil diunggah.',
+      data: { panoramaUrl, object: updated },
+    });
+  } catch (err) {
+    if (req.file?.path && fs.existsSync(req.file.path)) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {}
+    }
+    next(err);
+  }
+}
+
+export async function streamObjectPanorama(req: Request, res: Response, next: NextFunction) {
+  try {
+    const floorPlanId = req.params.id as string;
+    const objectId = req.params.objectId as string;
+    await PropertyAccessPolicy.assertCanAccessFloorPlan(req.user, floorPlanId, { requireActive: true });
+
+    const existing = await prisma.floorPlanObject.findFirst({
+      where: { id: objectId, floorPlanId },
+    });
+    const props = (existing?.properties as Record<string, any>) || {};
+    if (!existing || !props.panoramaPath) {
+      return res.status(404).json({ success: false, message: 'Foto panorama 360° belum tersedia untuk titik ini.' });
+    }
+
+    const absPath = resolveUploadPath(String(props.panoramaPath));
+    if (!absPath || !fs.existsSync(absPath)) {
+      return res.status(404).json({ success: false, message: 'File foto panorama 360° tidak ditemukan.' });
+    }
+
+    streamFileSecurely(req, res, {
+      filePath: absPath,
+      mimeType: String(props.panoramaMimeType || 'image/jpeg'),
+      fileName: path.basename(absPath),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteObjectPanorama(req: Request, res: Response, next: NextFunction) {
+  try {
+    const floorPlanId = req.params.id as string;
+    const objectId = req.params.objectId as string;
+    await PropertyAccessPolicy.assertCanEditFloorPlan(req.user, floorPlanId);
+
+    const existing = await prisma.floorPlanObject.findFirst({
+      where: { id: objectId, floorPlanId },
+    });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Titik 360° tidak ditemukan.' });
+    }
+
+    const existingProps = (existing.properties as Record<string, any>) || {};
+    if (existingProps.panoramaPath) {
+      const oldAbs = resolveUploadPath(String(existingProps.panoramaPath));
+      if (oldAbs && fs.existsSync(oldAbs)) {
+        try {
+          fs.unlinkSync(oldAbs);
+        } catch {}
+      }
+    }
+
+    const { panoramaPath, panoramaMimeType, panoramaUrl, ...restProps } = existingProps;
+    const updated = await prisma.floorPlanObject.update({
+      where: { id: objectId },
+      data: { properties: restProps },
+    });
+
+    res.json({ success: true, message: 'Foto panorama 360° dihapus.', data: updated });
   } catch (err) {
     next(err);
   }

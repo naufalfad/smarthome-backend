@@ -261,22 +261,25 @@ export class MqttProvider implements IDeviceProvider {
         }
 
         if (parsed.brightness !== undefined) nextCfg.brightness = Number(parsed.brightness);
-        if (parsed.targetTemperature !== undefined) {
-          nextCfg.targetTemperature = Number(parsed.targetTemperature);
-        } else if (parsed.temperature !== undefined && parsed.currentTemperature === undefined) {
+        const rawTargetTemp = parsed.targetTemperature ?? parsed.target_temperature;
+        const rawCurrentTemp = parsed.currentTemperature ?? parsed.current_temperature;
+        if (rawTargetTemp !== undefined) {
+          nextCfg.targetTemperature = Number(rawTargetTemp);
+        } else if (parsed.temperature !== undefined && rawCurrentTemp === undefined) {
           nextCfg.temperature = Number(parsed.temperature);
         }
-        if (parsed.currentTemperature !== undefined) {
-          nextCfg.currentTemperature = Number(parsed.currentTemperature);
-          nextCfg.temperature = Number(parsed.currentTemperature);
+        if (rawCurrentTemp !== undefined) {
+          nextCfg.currentTemperature = Number(rawCurrentTemp);
+          nextCfg.temperature = Number(rawCurrentTemp);
         }
-        if (parsed.mode !== undefined) {
-          const upperMode = String(parsed.mode).toUpperCase();
+        const rawMode = parsed.mode ?? parsed.hvac_mode;
+        if (rawMode !== undefined) {
+          const upperMode = String(rawMode).toUpperCase();
           if (upperMode === 'OFF') {
             nextCfg.power = false;
             nextStatus = 'OFF';
           } else {
-            nextCfg.mode = upperMode;
+            nextCfg.mode = upperMode === 'FAN_ONLY' ? 'FAN' : upperMode;
             if (parsed.power === undefined && parsed.state === undefined) {
               nextCfg.power = true;
               nextStatus = 'ON';
@@ -485,7 +488,14 @@ export class MqttProvider implements IDeviceProvider {
             : JSON.stringify({
                 state: targetPower ? 'ON' : 'OFF',
                 power: targetPower,
-                ...(nextConfig.mode ? { mode: String(nextConfig.mode).toLowerCase() } : {}),
+                ...(nextConfig.mode
+                  ? {
+                      mode:
+                        String(nextConfig.mode).toUpperCase() === 'FAN'
+                          ? 'fan_only'
+                          : String(nextConfig.mode).toLowerCase(),
+                    }
+                  : {}),
                 ...(nextConfig.fanSpeed ? { fanSpeed: String(nextConfig.fanSpeed).toLowerCase() } : {}),
                 ...(nextConfig.targetTemperature !== undefined
                   ? { targetTemperature: nextConfig.targetTemperature }
@@ -516,7 +526,14 @@ export class MqttProvider implements IDeviceProvider {
         power: true,
         targetTemperature: temp,
         temperature: temp,
-        ...(nextConfig.mode ? { mode: String(nextConfig.mode).toLowerCase() } : { mode: 'cool' }),
+        ...(nextConfig.mode
+          ? {
+              mode:
+                String(nextConfig.mode).toUpperCase() === 'FAN'
+                  ? 'fan_only'
+                  : String(nextConfig.mode).toLowerCase(),
+            }
+          : { mode: 'cool' }),
         ...(nextConfig.fanSpeed ? { fanSpeed: String(nextConfig.fanSpeed).toLowerCase() } : {}),
       });
     } else if (cmdType === 'LOCK' || cmdType === 'UNLOCK' || cmdType === 'TOGGLE_LOCK') {
@@ -545,7 +562,7 @@ export class MqttProvider implements IDeviceProvider {
           nextConfig.power = false;
           nextStatus = 'OFF';
         } else {
-          nextConfig.mode = upperMode;
+          nextConfig.mode = upperMode === 'FAN_ONLY' ? 'FAN' : upperMode;
           nextConfig.power = true;
           nextStatus = 'ON';
         }
@@ -557,7 +574,14 @@ export class MqttProvider implements IDeviceProvider {
       outgoingMessage = JSON.stringify({
         state: isPowerOn ? 'ON' : 'OFF',
         power: isPowerOn,
-        ...(nextConfig.mode ? { mode: String(nextConfig.mode).toLowerCase() } : {}),
+        ...(nextConfig.mode
+          ? {
+              mode:
+                String(nextConfig.mode).toUpperCase() === 'FAN'
+                  ? 'fan_only'
+                  : String(nextConfig.mode).toLowerCase(),
+            }
+          : {}),
         ...(nextConfig.fanSpeed ? { fanSpeed: String(nextConfig.fanSpeed).toLowerCase() } : {}),
         ...(nextConfig.targetTemperature !== undefined
           ? { targetTemperature: nextConfig.targetTemperature }

@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { Readable } from 'stream';
 import { prisma } from '../services/db.service.js';
 import { DeviceService } from '../services/device.service.js';
 import { DeviceManagementService } from '../services/device-management.service.js';
@@ -251,6 +252,318 @@ export async function testDeviceConnection(req: Request, res: Response, next: Ne
       success: true,
       data: result,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function proxyCameraStream(req: Request, res: Response, next: NextFunction) {
+  try {
+    const id = req.params.id as string;
+    await PropertyAccessPolicy.assertCanAccessDevice(req.user, id, { requireActive: true });
+
+    const device = await prisma.device.findUnique({ where: { id } });
+    if (!device) {
+      return res.status(404).json({ success: false, message: 'Perangkat kamera tidak ditemukan.' });
+    }
+
+    const pCfg = (device.providerConfig as Record<string, any>) || {};
+    if (device.providerType !== 'HOME_ASSISTANT' || !pCfg.baseUrl || !pCfg.accessToken || !pCfg.entityId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Kamera ini belum terhubung ke entity camera.* Home Assistant.',
+      });
+    }
+
+    const baseUrl = String(pCfg.baseUrl).trim().replace(/\/+$/, '');
+    const token = String(pCfg.accessToken).trim();
+    const entityId = String(pCfg.entityId).trim();
+    const isSnapshot = req.query.mode === 'snapshot';
+    const targetUrl = isSnapshot
+      ? `${baseUrl}/api/camera_proxy/${encodeURIComponent(entityId)}`
+      : `${baseUrl}/api/camera_proxy_stream/${encodeURIComponent(entityId)}`;
+
+    const upstream = await fetch(targetUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      return res.status(502).json({
+        success: false,
+        message: `Home Assistant gagal mengirim stream kamera (HTTP ${upstream.status}).`,
+      });
+    }
+
+    const contentType = upstream.headers.get('content-type') || (isSnapshot ? 'image/jpeg' : 'multipart/x-mixed-replace; boundary=frame');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+    const nodeStream = Readable.fromWeb(upstream.body as any);
+    req.on('close', () => {
+      nodeStream.destroy();
+    });
+    nodeStream.pipe(res);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function haWsRequest(baseUrl: string, token: string, commandPayload: Record<string, any>): Promise<any> {
+  const wsUrl = baseUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:') + '/api/websocket';
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    const timeout = setTimeout(() => {
+      try {
+        ws.close();
+      } catch { }
+      reject(new Error('Home Assistant WebSocket timeout'));
+    }, 6000);
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(String(event.data));
+        if (msg.type === 'auth_required') {
+          ws.send(JSON.stringify({ type: 'auth', access_token: token }));
+        } else if (msg.type === 'auth_ok') {
+          ws.send(JSON.stringify({ id: 1, ...commandPayload }));
+        } else if (msg.type === 'auth_invalid') {
+          clearTimeout(timeout);
+          ws.close();
+          reject(new Error('Token Home Assistant tidak valid'));
+        } else if (msg.id === 1) {
+          clearTimeout(timeout);
+          ws.close();
+          if (msg.success) resolve(msg.result);
+          else reject(new Error(msg.error?.message || 'Home Assistant WS command gagal'));
+        }
+      } catch (err) {
+        clearTimeout(timeout);
+        try {
+          ws.close();
+        } catch { }
+        reject(err);
+      }
+    };
+
+    ws.onerror = () => {
+      clearTimeout(timeout);
+      reject(new Error('Gagal terhubung ke WebSocket Home Assistant'));
+    };
+  });
+}
+
+function parseTimestampFromMediaName(name: string, fallbackIso: string): string {
+  // Match YYYYMMDD_HHMMSS or YYYY-MM-DD_HH-MM-SS
+  const m = name.match(/(\d{4})[-_]?(\d{2})[-_]?(\d{2})[-_T]?(\d{2})[-_:]?(\d{2})[-_:]?(\d{2})/);
+  if (m) {
+    const [, y, mo, d, h, mi, s] = m;
+    const dt = new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}`);
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  }
+  const dOnly = name.match(/(\d{4})[-_]?(\d{2})[-_]?(\d{2})/);
+  if (dOnly) {
+    const [, y, mo, d] = dOnly;
+    const dt = new Date(`${y}-${mo}-${d}T12:00:00`);
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  }
+  return fallbackIso;
+}
+
+export async function getCameraRecordings(req: Request, res: Response, next: NextFunction) {
+  try {
+    const id = req.params.id as string;
+    await PropertyAccessPolicy.assertCanAccessDevice(req.user, id, { requireActive: true });
+
+    const device = await prisma.device.findUnique({ where: { id } });
+    if (!device) {
+      return res.status(404).json({ success: false, message: 'Perangkat kamera tidak ditemukan.' });
+    }
+
+    const dateStr =
+      typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : new Date().toISOString().slice(0, 10);
+    const startTimeStr =
+      typeof req.query.startTime === 'string' && /^\d{2}:\d{2}$/.test(req.query.startTime)
+        ? req.query.startTime
+        : '00:00';
+    const endTimeStr =
+      typeof req.query.endTime === 'string' && /^\d{2}:\d{2}$/.test(req.query.endTime)
+        ? req.query.endTime
+        : '23:59';
+
+    const startDate = new Date(`${dateStr}T${startTimeStr}:00`);
+    const endDate = new Date(`${dateStr}T${endTimeStr}:59.999`);
+
+    const pCfg = (device.providerConfig as Record<string, any>) || {};
+    const items: Array<{
+      id: string;
+      timestamp: string;
+      title: string;
+      eventType: 'MOTION' | 'RECORDING' | 'SNAPSHOT';
+      source: 'HOME_ASSISTANT' | 'SIMULATOR';
+      previewUrl?: string;
+      videoUrl?: string;
+      durationSeconds?: number;
+    }> = [];
+
+    if (device.providerType === 'HOME_ASSISTANT' && pCfg.baseUrl && pCfg.accessToken && pCfg.entityId) {
+      const baseUrl = String(pCfg.baseUrl).trim().replace(/\/+$/, '');
+      const token = String(pCfg.accessToken).trim();
+      const entityId = String(pCfg.entityId).trim();
+
+      // 1. Browse Home Assistant /media/ folder (Media Source) for recorded .mp4/.webm/.mkv files
+      try {
+        const rootMedia = await haWsRequest(baseUrl, token, {
+          type: 'media_source/browse_media',
+          media_content_id: 'media-source://media_source/local/.',
+        });
+        const candidates: any[] = [];
+        const topChildren: any[] = Array.isArray(rootMedia?.children) ? rootMedia.children : [];
+        for (const child of topChildren) {
+          if (child.can_expand && !child.can_play) {
+            try {
+              const sub = await haWsRequest(baseUrl, token, {
+                type: 'media_source/browse_media',
+                media_content_id: child.media_content_id,
+              });
+              if (Array.isArray(sub?.children)) {
+                candidates.push(...sub.children);
+              }
+            } catch { }
+          } else {
+            candidates.push(child);
+          }
+        }
+
+        const videoFiles = candidates.filter((c) => {
+          const idStr = String(c.media_content_id || c.title || '').toLowerCase();
+          return c.can_play && (idStr.endsWith('.mp4') || idStr.endsWith('.webm') || idStr.endsWith('.mkv') || String(c.media_content_type || '').startsWith('video/'));
+        });
+
+        videoFiles.forEach((file, idx) => {
+          const title = String(file.title || `Rekaman ${idx + 1}`);
+          const tsIso = parseTimestampFromMediaName(title, `${dateStr}T12:00:00.000Z`);
+          const tsMs = new Date(tsIso).getTime();
+          const hasDateInName = /\d{4}[-_]?\d{2}[-_]?\d{2}/.test(title);
+          // Include if timestamp falls in selected date+time range, OR if filename has no date pattern
+          if (!hasDateInName || (tsMs >= startDate.getTime() && tsMs <= endDate.getTime())) {
+            items.push({
+              id: `ha-media-${idx}`,
+              timestamp: tsIso,
+              title,
+              eventType: 'RECORDING',
+              source: 'HOME_ASSISTANT',
+              videoUrl: `/devices/${device.id}/camera-recording-video?mediaContentId=${encodeURIComponent(file.media_content_id)}`,
+            });
+          }
+        });
+      } catch {
+        // Media Source optional
+      }
+    } else if (device.providerType === 'VIRTUAL' || !device.providerType) {
+      // Realistic simulator timeline entries for testing date + time filter UI
+      const simEvents = [
+        {
+          id: `sim-${dateStr}-1`,
+          timestamp: `${dateStr}T07:15:20`,
+          title: 'Gerakan Terdeteksi di Area Kamera',
+          eventType: 'MOTION' as const,
+          durationSeconds: 24,
+        },
+        {
+          id: `sim-${dateStr}-2`,
+          timestamp: `${dateStr}T12:40:05`,
+          title: 'Rekaman Terjadwal (Siang)',
+          eventType: 'RECORDING' as const,
+          durationSeconds: 60,
+        },
+        {
+          id: `sim-${dateStr}-3`,
+          timestamp: `${dateStr}T18:22:45`,
+          title: 'Mode Night Vision IR Aktif Otomatis',
+          eventType: 'SNAPSHOT' as const,
+          durationSeconds: 15,
+        },
+      ];
+      for (const ev of simEvents) {
+        const ms = new Date(ev.timestamp).getTime();
+        if (ms >= startDate.getTime() && ms <= endDate.getTime()) {
+          items.push({ ...ev, timestamp: new Date(ev.timestamp).toISOString(), source: 'SIMULATOR' });
+        }
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        date: dateStr,
+        startTime: startTimeStr,
+        endTime: endTimeStr,
+        providerType: device.providerType || 'VIRTUAL',
+        storageMode: (device.configuration as any)?.storageMode || 'SD_CARD',
+        recordings: items,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function proxyCameraRecordingVideo(req: Request, res: Response, next: NextFunction) {
+  try {
+    const id = req.params.id as string;
+    await PropertyAccessPolicy.assertCanAccessDevice(req.user, id, { requireActive: true });
+
+    const mediaContentId = typeof req.query.mediaContentId === 'string' ? req.query.mediaContentId.trim() : '';
+    if (!mediaContentId.startsWith('media-source://')) {
+      return res.status(400).json({ success: false, message: 'mediaContentId tidak valid.' });
+    }
+
+    const device = await prisma.device.findUnique({ where: { id } });
+    const pCfg = (device?.providerConfig as Record<string, any>) || {};
+    if (!device || device.providerType !== 'HOME_ASSISTANT' || !pCfg.baseUrl || !pCfg.accessToken) {
+      return res.status(400).json({ success: false, message: 'Perangkat tidak terhubung ke Home Assistant.' });
+    }
+
+    const baseUrl = String(pCfg.baseUrl).trim().replace(/\/+$/, '');
+    const token = String(pCfg.accessToken).trim();
+
+    const resolved = await haWsRequest(baseUrl, token, {
+      type: 'media_source/resolve_media',
+      media_content_id: mediaContentId,
+    });
+
+    const relUrl = String(resolved?.url || '');
+    if (!relUrl) {
+      return res.status(404).json({ success: false, message: 'URL file rekaman tidak ditemukan di Home Assistant.' });
+    }
+
+    const fullUrl = relUrl.startsWith('http') ? relUrl : `${baseUrl}${relUrl.startsWith('/') ? relUrl : `/${relUrl}`}`;
+    const rangeHeader = req.headers.range;
+    const upstream = await fetch(fullUrl, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(rangeHeader ? { Range: rangeHeader } : {}),
+      },
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      return res.status(502).json({ success: false, message: `Gagal memutar file rekaman (HTTP ${upstream.status}).` });
+    }
+
+    res.status(upstream.status);
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || resolved.mime_type || 'video/mp4');
+    const contentLength = upstream.headers.get('content-length');
+    const contentRange = upstream.headers.get('content-range');
+    const acceptRanges = upstream.headers.get('accept-ranges');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+    if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
+
+    const nodeStream = Readable.fromWeb(upstream.body as any);
+    req.on('close', () => nodeStream.destroy());
+    nodeStream.pipe(res);
   } catch (err) {
     next(err);
   }

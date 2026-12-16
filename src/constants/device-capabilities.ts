@@ -601,6 +601,58 @@ export const IOT_DEVICE_CATALOG: DeviceCatalogDefinition[] = [
     },
   },
 
+  // 12b. Sensor Meter Air (Water Flow & Volume)
+  {
+    deviceType: 'WATER_METER',
+    name: 'Sensor Meter Air Pintar (Flow & m³)',
+    category: 'MONITORING',
+    description: 'Sensor pembaca debit aliran air (L/min) dan total pemakaian air rumah (m³ / Liter) pada pipa utama.',
+    icon: 'droplets',
+    color: '#06B6D4',
+    defaultWidth: 48,
+    defaultHeight: 48,
+    capabilities: [
+      {
+        property: 'flowRateLpm',
+        label: 'Debit Aliran Air',
+        type: 'number',
+        unit: 'L/min',
+        min: 0,
+        max: 200,
+        defaultValue: 0,
+        controllable: false,
+        description: 'Kecepatan aliran air yang sedang mengalir saat ini (Liter per menit)',
+      },
+      {
+        property: 'waterCubicMeters',
+        label: 'Total Pemakaian Air',
+        type: 'number',
+        unit: 'm³',
+        min: 0,
+        max: 999999,
+        defaultValue: 12.4,
+        controllable: false,
+        description: 'Akumulasi volume pemakaian air dalam meter kubik (m³)',
+      },
+      {
+        property: 'waterLiters',
+        label: 'Pemakaian Hari Ini',
+        type: 'number',
+        unit: 'L',
+        min: 0,
+        max: 100000,
+        defaultValue: 145,
+        controllable: false,
+        description: 'Total pemakaian air harian dalam satuan Liter',
+      },
+    ],
+    defaultConfiguration: {
+      flowRateLpm: 0,
+      waterCubicMeters: 12.4,
+      waterLiters: 145,
+    },
+  },
+
   // =========================================================================
   // KATEGORI 2: KONTROL JARAK JAUH / REMOTE ACTUATORS (Bisa Dikendalikan Pemilik)
   // =========================================================================
@@ -1346,6 +1398,7 @@ export const DEVICE_TYPE_ALIASES: Record<string, string> = {
   SMOKE_DETECTOR: 'SMOKE_FIRE_SENSOR',
   GAS_DETECTOR: 'GAS_LEAK_SENSOR',
   ENERGY: 'ENERGY_MONITOR',
+  WATER_FLOW: 'WATER_METER',
 
   // Actuators
   CURTAIN: 'SMART_CURTAIN',

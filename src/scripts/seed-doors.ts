@@ -113,6 +113,90 @@ export const DOOR_CATALOG_ITEMS = [
   <line x1="69" y1="16" x2="79" y2="9" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round"/>
 </svg>`,
   },
+  {
+    id: 'catalog-window-panoramic-3',
+    name: 'Jendela Kaca Besar 3 Panel (Panoramic)',
+    category: 'WINDOW',
+    slug: 'window-panoramic-3',
+    defaultWidth: 220,
+    defaultHeight: 25,
+    description: 'Jendela panorama ekstra lebar 3 panel kaca untuk ruang keluarga atau ruang makan modern.',
+    placementTarget: 'WALL',
+    defaultElevation: 0.7,
+    dimensionLength: 0.15,
+    dimensionWidth: 2.2,
+    dimensionHeight: 1.5,
+    svgContent: `<svg viewBox="0 0 220 25" xmlns="http://www.w3.org/2000/svg">
+  <rect x="2" y="2" width="216" height="21" rx="3" fill="#1E293B" stroke="#0F172A" stroke-width="2"/>
+  <rect x="6" y="6" width="66" height="13" rx="1" fill="#BAE6FD" stroke="#0284C7" stroke-width="1.5"/>
+  <rect x="77" y="6" width="66" height="13" rx="1" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+  <rect x="148" y="6" width="66" height="13" rx="1" fill="#BAE6FD" stroke="#0284C7" stroke-width="1.5"/>
+  <line x1="16" y1="16" x2="28" y2="9" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="88" y1="16" x2="100" y2="9" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="158" y1="16" x2="170" y2="9" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round"/>
+</svg>`,
+  },
+  {
+    id: 'catalog-window-floor-to-ceiling',
+    name: 'Jendela Penuh Lantai-ke-Plafon (Curtain Wall)',
+    category: 'WINDOW',
+    slug: 'window-floor-to-ceiling',
+    defaultWidth: 240,
+    defaultHeight: 26,
+    description: 'Dinding kaca penuh setinggi ruangan dengan 4 panel bingkai hitam elegan untuk pencahayaan maksimal.',
+    placementTarget: 'WALL',
+    defaultElevation: 0.15,
+    dimensionLength: 0.16,
+    dimensionWidth: 2.4,
+    dimensionHeight: 2.4,
+    svgContent: `<svg viewBox="0 0 240 26" xmlns="http://www.w3.org/2000/svg">
+  <rect x="2" y="2" width="236" height="22" rx="2" fill="#0F172A" stroke="#020617" stroke-width="2"/>
+  <rect x="6" y="6" width="53" height="14" rx="1" fill="#7DD3FC" stroke="#0369A1" stroke-width="1.2"/>
+  <rect x="64" y="6" width="53" height="14" rx="1" fill="#BAE6FD" stroke="#0369A1" stroke-width="1.2"/>
+  <rect x="122" y="6" width="53" height="14" rx="1" fill="#BAE6FD" stroke="#0369A1" stroke-width="1.2"/>
+  <rect x="180" y="6" width="54" height="14" rx="1" fill="#7DD3FC" stroke="#0369A1" stroke-width="1.2"/>
+</svg>`,
+  },
+  {
+    id: 'catalog-window-bay-luxury',
+    name: 'Jendela Besar Minimalis 2 Panel (Luxury Wide)',
+    category: 'WINDOW',
+    slug: 'window-bay-luxury',
+    defaultWidth: 180,
+    defaultHeight: 25,
+    description: 'Jendela kaca lebar 2 daun dengan kusen aluminium hitam doff untuk kamar utama atau teras.',
+    placementTarget: 'WALL',
+    defaultElevation: 0.65,
+    dimensionLength: 0.15,
+    dimensionWidth: 1.8,
+    dimensionHeight: 1.6,
+    svgContent: `<svg viewBox="0 0 180 25" xmlns="http://www.w3.org/2000/svg">
+  <rect x="2" y="2" width="176" height="21" rx="3" fill="#334155" stroke="#0F172A" stroke-width="2"/>
+  <rect x="6" y="6" width="81" height="13" rx="1" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+  <rect x="93" y="6" width="81" height="13" rx="1" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+  <line x1="18" y1="16" x2="32" y2="9" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="105" y1="16" x2="119" y2="9" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round"/>
+</svg>`,
+  },
+  {
+    id: 'catalog-window-tall-studio',
+    name: 'Jendela Tinggi Vertikal (Tall Picture Window)',
+    category: 'WINDOW',
+    slug: 'window-tall-studio',
+    defaultWidth: 140,
+    defaultHeight: 25,
+    description: 'Jendela kaca tinggi modern dengan bingkai ramping untuk lorong, tangga, atau sudut baca.',
+    placementTarget: 'WALL',
+    defaultElevation: 0.5,
+    dimensionLength: 0.15,
+    dimensionWidth: 1.4,
+    dimensionHeight: 1.9,
+    svgContent: `<svg viewBox="0 0 140 25" xmlns="http://www.w3.org/2000/svg">
+  <rect x="2" y="2" width="136" height="21" rx="3" fill="#334155" stroke="#1E293B" stroke-width="2"/>
+  <rect x="7" y="6" width="126" height="13" rx="1.5" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+  <line x1="20" y1="16" x2="36" y2="9" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round"/>
+</svg>`,
+  },
 ];
 
 async function main() {

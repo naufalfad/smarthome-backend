@@ -232,10 +232,33 @@ export class HomeAssistantProvider implements IDeviceProvider {
 
     const remoteState = (test.remoteState || '').toLowerCase();
     const attrs = test.attributes || {};
-    const isOn = !['off', 'unavailable', 'unknown', 'unlocked'].includes(remoteState);
+    const isSensorEntity = Boolean(pConfig.entityId?.startsWith('sensor.'));
+    const numericSensorVal = isSensorEntity && !Number.isNaN(Number(remoteState)) ? Number(remoteState) : null;
+    const sensorUnit = String(attrs.unit_of_measurement || '').toLowerCase();
+    const isOn = isSensorEntity
+      ? !['unavailable', 'unknown'].includes(remoteState)
+      : !['off', 'unavailable', 'unknown', 'unlocked'].includes(remoteState);
     const nextConfig: Record<string, any> = {
       ...existingCfg,
-      power: remoteState === 'locked' ? existingCfg.power : isOn,
+      ...(!isSensorEntity ? { power: remoteState === 'locked' ? existingCfg.power : isOn } : {}),
+      ...(numericSensorVal !== null
+        ? {
+            ...(sensorUnit === 'w' ? { powerWatts: numericSensorVal } : {}),
+            ...(sensorUnit === 'kw' ? { powerWatts: Math.round(numericSensorVal * 1000) } : {}),
+            ...(sensorUnit === 'kwh' ? { energyKwh: numericSensorVal } : {}),
+            ...(sensorUnit === 'v' ? { voltageVolts: numericSensorVal } : {}),
+            ...(sensorUnit === 'a' ? { currentAmperes: numericSensorVal } : {}),
+            ...(sensorUnit === 'l/min' || sensorUnit === 'lpm' ? { flowRateLpm: numericSensorVal } : {}),
+            ...(sensorUnit === 'm³' || sensorUnit === 'm3' ? { waterCubicMeters: numericSensorVal } : {}),
+            ...(sensorUnit === 'l' ? { waterLiters: numericSensorVal } : {}),
+            ...(sensorUnit === '°c' || sensorUnit === 'c' ? { temperature: numericSensorVal } : {}),
+            ...(sensorUnit === '%' ? { humidity: numericSensorVal } : {}),
+          }
+        : {}),
+      ...(attrs.power !== undefined && typeof attrs.power === 'number' ? { powerWatts: attrs.power } : {}),
+      ...(attrs.voltage !== undefined ? { voltageVolts: Number(attrs.voltage) } : {}),
+      ...(attrs.current !== undefined ? { currentAmperes: Number(attrs.current) } : {}),
+      ...(attrs.energy !== undefined ? { energyKwh: Number(attrs.energy) } : {}),
       ...(remoteState === 'locked' || remoteState === 'unlocked'
         ? { lockState: remoteState.toUpperCase() }
         : {}),
@@ -251,8 +274,36 @@ export class HomeAssistantProvider implements IDeviceProvider {
         ? { mode: remoteState === 'fan_only' ? 'FAN' : remoteState.toUpperCase() }
         : {}),
       ...(attrs.fan_mode !== undefined ? { fanSpeed: String(attrs.fan_mode).toUpperCase() } : {}),
+      ...(pConfig.entityId?.startsWith('camera.')
+        ? {
+            streamStatus:
+              remoteState === 'streaming' || remoteState === 'recording'
+                ? 'STREAMING'
+                : isOn
+                ? 'ONLINE'
+                : 'OFFLINE',
+          }
+        : {}),
       ...(attrs.brightness !== undefined
         ? { brightness: Math.round((attrs.brightness / 255) * 100) }
+        : {}),
+      ...(pConfig.entityId?.startsWith('cover.')
+        ? {
+            ...(attrs.current_position !== undefined
+              ? {
+                  position: Math.max(0, Math.min(100, Math.round(Number(attrs.current_position)))),
+                  power: Number(attrs.current_position) > 0,
+                }
+              : {
+                  position: remoteState === 'open' || remoteState === 'opening' ? 100 : 0,
+                }),
+            command:
+              remoteState === 'open' || remoteState === 'opening'
+                ? 'OPEN'
+                : remoteState === 'closed' || remoteState === 'closing'
+                ? 'CLOSE'
+                : existingCfg.command || 'STOP',
+          }
         : {}),
     };
     const nextStatus =
@@ -382,6 +433,95 @@ export class HomeAssistantProvider implements IDeviceProvider {
       nextConfig.fanSpeed = String(payload.fanSpeed).toUpperCase();
       nextConfig.power = true;
       nextStatus = 'ON';
+    } else if (cmdType === 'PTZ_MOVE') {
+      Object.assign(nextConfig, {
+        ...(payload.panAngle !== undefined ? { panAngle: Number(payload.panAngle) } : {}),
+        ...(payload.tiltAngle !== undefined ? { tiltAngle: Number(payload.tiltAngle) } : {}),
+      });
+      if (domain === 'camera') {
+        // Attempt Home Assistant ONVIF PTZ service if available; otherwise persist PTZ angles gracefully
+        const panDir = payload.panDelta < 0 ? 'LEFT' : payload.panDelta > 0 ? 'RIGHT' : undefined;
+        const tiltDir = payload.tiltDelta < 0 ? 'UP' : payload.tiltDelta > 0 ? 'DOWN' : undefined;
+        try {
+          await this.fetchWithTimeout(`${baseUrl}/api/services/onvif/ptz`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              entity_id: entityId,
+              ...(panDir ? { pan: panDir } : {}),
+              ...(tiltDir ? { tilt: tiltDir } : {}),
+              move_mode: 'ContinuousMove',
+            }),
+          });
+        } catch {
+          // Non-ONVIF Generic Camera: keep local pan/tilt state updated without failing
+        }
+      }
+      await prisma.device.update({
+        where: { id: deviceId },
+        data: {
+          configuration: nextConfig,
+          connectionStatus: 'ONLINE',
+          integrationStatus: 'ONLINE',
+          lastSeenAt: new Date(),
+        },
+      });
+      return {
+        commandId: command.id || `ha-ptz-${Date.now()}`,
+        deviceId,
+        status: 'SUCCESS',
+        appliedConfig: nextConfig,
+        resultingStatus: nextStatus,
+        completedAt: new Date(),
+      };
+    } else if (domain === 'cover') {
+      if (payload.position !== undefined) {
+        const pos = Math.max(0, Math.min(100, Math.round(Number(payload.position))));
+        service = 'set_cover_position';
+        serviceData.position = pos;
+        nextConfig.position = pos;
+        nextConfig.power = pos > 0;
+        nextConfig.command = pos > 0 ? 'OPEN' : 'CLOSE';
+        nextStatus = pos > 0 ? 'ON' : 'OFF';
+      } else {
+        const cmd = String(payload.command || (cmdType === 'TURN_OFF' ? 'CLOSE' : 'OPEN')).toUpperCase();
+        if (cmd === 'CLOSE') {
+          service = 'close_cover';
+          nextConfig.position = 0;
+          nextConfig.command = 'CLOSE';
+          nextConfig.power = false;
+          nextStatus = 'OFF';
+        } else if (cmd === 'STOP') {
+          service = 'stop_cover';
+          nextConfig.command = 'STOP';
+        } else {
+          service = 'open_cover';
+          nextConfig.position = 100;
+          nextConfig.command = 'OPEN';
+          nextConfig.power = true;
+          nextStatus = 'ON';
+        }
+      }
+    } else if (domain === 'camera') {
+      // Generic Camera / HA camera entities often do not expose camera/turn_on for config tweaks (nightVision, storageMode, etc.)
+      Object.assign(nextConfig, payload);
+      await prisma.device.update({
+        where: { id: deviceId },
+        data: {
+          configuration: nextConfig,
+          connectionStatus: 'ONLINE',
+          integrationStatus: 'ONLINE',
+          lastSeenAt: new Date(),
+        },
+      });
+      return {
+        commandId: command.id || `ha-cam-${Date.now()}`,
+        deviceId,
+        status: 'SUCCESS',
+        appliedConfig: nextConfig,
+        resultingStatus: nextStatus,
+        completedAt: new Date(),
+      };
     } else {
       service = 'turn_on';
       Object.assign(nextConfig, payload);

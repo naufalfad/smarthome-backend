@@ -13,6 +13,9 @@ import {
   listFloorPlanDevicesEnriched,
   listDeviceProviders,
   testDeviceConnection,
+  proxyCameraStream,
+  getCameraRecordings,
+  proxyCameraRecordingVideo,
 } from '../controllers/device.controller.js';
 import {
   getDeviceState,
@@ -43,6 +46,9 @@ deviceRouter.post('/:id/command', validateUuidParam('id'), commandAndUploadLimit
 deviceRouter.post('/:id/test-connection', validateUuidParam('id'), testDeviceConnection);
 deviceRouter.get('/:id/commands', validateUuidParam('id'), getDeviceCommandHistory);
 deviceRouter.get('/:id/provider-state', validateUuidParam('id'), getDeviceProviderState);
+deviceRouter.get('/:id/camera-stream', validateUuidParam('id'), proxyCameraStream);
+deviceRouter.get('/:id/camera-recordings', validateUuidParam('id'), getCameraRecordings);
+deviceRouter.get('/:id/camera-recording-video', validateUuidParam('id'), proxyCameraRecordingVideo);
 
 // Mounted under /api/floor-plans/:floorPlanId/devices
 floorPlanDevicesRouter.get('/', validateUuidParam('floorPlanId'), listFloorPlanDevices);

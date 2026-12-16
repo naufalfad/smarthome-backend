@@ -41,12 +41,18 @@ export interface HouseOverviewData {
     aqi: EnvironmentalMetric;
     pm25: EnvironmentalMetric;
     pm10: EnvironmentalMetric;
+    powerWatts?: EnvironmentalMetric;
+    energyKwh?: EnvironmentalMetric;
+    flowRateLpm?: EnvironmentalMetric;
+    waterCubicMeters?: EnvironmentalMetric;
   };
   deviceSummary: {
     lighting: { category: string; label: string; total: number; active: number; devices: any[] };
     climate: { category: string; label: string; total: number; active: number; devices: any[] };
     security: { category: string; label: string; total: number; active: number; devices: any[] };
     sensors: { category: string; label: string; total: number; active: number; devices: any[] };
+    energy?: { category: string; label: string; total: number; active: number; devices: any[] };
+    curtains?: { category: string; label: string; total: number; active: number; devices: any[] };
   };
   quickStats: {
     totalDevices: number;
@@ -184,14 +190,20 @@ export class DashboardService {
     // Fetch latest telemetry record for each metric in this house
     const sensorDeviceIds = devices
       .filter((d) => {
-        const cat = d.catalogItem?.category || '';
-        const type = d.type || '';
+        const cat = (d.catalogItem?.category || '').toUpperCase();
+        const type = (d.type || '').toUpperCase();
         return (
           cat === 'SENSORS' ||
           cat === 'CLIMATE' ||
+          cat === 'ENERGY' ||
+          cat === 'UTILITY' ||
           type.includes('SENSOR') ||
           type.includes('THERMOSTAT') ||
-          type.includes('AIR')
+          type.includes('AIR') ||
+          type.includes('METER') ||
+          type.includes('WATER') ||
+          type.includes('ELECTRIC') ||
+          type.includes('ENERGY')
         );
       })
       .map((d) => d.id);
@@ -220,6 +232,33 @@ export class DashboardService {
       });
 
       if (!telemetry || telemetry.value === null || telemetry.value === undefined) {
+        // Fallback: read live value directly from device.configuration (MQTT / Home Assistant sync)
+        for (const d of devices) {
+          if (!sensorDeviceIds.includes(d.id)) continue;
+          const cfg = (d.configuration as Record<string, any>) || {};
+          let cfgVal: any = undefined;
+          if (metricType === 'temperature') cfgVal = cfg.temperature ?? cfg.currentTemperature;
+          else if (metricType === 'humidity') cfgVal = cfg.humidity;
+          else if (metricType === 'aqi') cfgVal = cfg.aqi;
+          else if (metricType === 'pm25') cfgVal = cfg.pm25;
+          else if (metricType === 'pm10') cfgVal = cfg.pm10;
+          else if (metricType === 'powerWatts') cfgVal = cfg.powerWatts;
+          else if (metricType === 'energyKwh') cfgVal = cfg.energyKwh;
+          else if (metricType === 'flowRateLpm') cfgVal = cfg.flowRateLpm;
+          else if (metricType === 'waterCubicMeters') cfgVal = cfg.waterCubicMeters;
+
+          if (cfgVal !== undefined && cfgVal !== null && !Number.isNaN(Number(cfgVal))) {
+            const numVal = Number(cfgVal);
+            return {
+              value: Math.round(numVal * 10) / 10,
+              unit: defaultUnit,
+              updatedAt: d.lastSeenAt || d.updatedAt,
+              status: this.evaluateThreshold(metricType, numVal),
+              deviceName: d.name || null,
+              thresholdGuide: guide,
+            };
+          }
+        }
         return {
           value: null,
           unit: defaultUnit,
@@ -240,12 +279,26 @@ export class DashboardService {
       };
     };
 
-    const [tempMetric, humMetric, aqiMetric, pm25Metric, pm10Metric] = await Promise.all([
+    const [
+      tempMetric,
+      humMetric,
+      aqiMetric,
+      pm25Metric,
+      pm10Metric,
+      powerWattsMetric,
+      energyKwhMetric,
+      flowRateLpmMetric,
+      waterCubicMetersMetric,
+    ] = await Promise.all([
       getLatestMetric('temperature', '°C', 'Standar kenyamanan: 18°C - 28°C'),
       getLatestMetric('humidity', '%', 'Standar kenyamanan: 35% - 70%'),
       getLatestMetric('aqi', 'AQI', 'Standar udara bersih: ≤ 100 AQI'),
       getLatestMetric('pm25', 'µg/m³', 'Standar partikel halus: ≤ 35 µg/m³'),
       getLatestMetric('pm10', 'µg/m³', 'Standar partikel debu: ≤ 50 µg/m³'),
+      getLatestMetric('powerWatts', 'W', 'Daya listrik aktif saat ini'),
+      getLatestMetric('energyKwh', 'kWh', 'Akumulasi konsumsi energi listrik'),
+      getLatestMetric('flowRateLpm', 'L/min', 'Debit aliran air saat ini'),
+      getLatestMetric('waterCubicMeters', 'm³', 'Akumulasi volume pemakaian air'),
     ]);
 
     // Count warning sensors
@@ -256,6 +309,8 @@ export class DashboardService {
     const lightingDevices: any[] = [];
     const climateDevices: any[] = [];
     const securityDevices: any[] = [];
+    const energyDevices: any[] = [];
+    const curtainDevices: any[] = [];
     const sensorDevices: any[] = [];
 
     devices.forEach((d) => {
@@ -268,6 +323,16 @@ export class DashboardService {
         climateDevices.push(d);
       } else if (cat === 'SECURITY' || type.includes('LOCK') || type.includes('CAMERA')) {
         securityDevices.push(d);
+      } else if (
+        type.includes('WATER_METER') ||
+        type.includes('ELECTRICITY_METER') ||
+        type.includes('SMART_PLUG') ||
+        type.includes('METER') ||
+        type.includes('ENERGY')
+      ) {
+        energyDevices.push(d);
+      } else if (type.includes('CURTAIN')) {
+        curtainDevices.push(d);
       } else {
         sensorDevices.push(d);
       }
@@ -306,6 +371,20 @@ export class DashboardService {
         total: sensorDevices.length,
         active: sensorDevices.filter((d) => d.status !== 'OFFLINE' && d.connectionStatus !== 'OFFLINE').length,
         devices: sensorDevices,
+      },
+      energy: {
+        category: 'ENERGY',
+        label: 'Energy & Water Monitoring',
+        total: energyDevices.length,
+        active: energyDevices.filter((d) => d.status !== 'OFFLINE' && d.connectionStatus !== 'OFFLINE').length,
+        devices: energyDevices,
+      },
+      curtains: {
+        category: 'CURTAINS',
+        label: 'Smart Curtains',
+        total: curtainDevices.length,
+        active: curtainDevices.filter(isDeviceActive).length,
+        devices: curtainDevices,
       },
     };
 
@@ -367,6 +446,10 @@ export class DashboardService {
         aqi: aqiMetric,
         pm25: pm25Metric,
         pm10: pm10Metric,
+        powerWatts: powerWattsMetric,
+        energyKwh: energyKwhMetric,
+        flowRateLpm: flowRateLpmMetric,
+        waterCubicMeters: waterCubicMetersMetric,
       },
       deviceSummary,
       quickStats: {

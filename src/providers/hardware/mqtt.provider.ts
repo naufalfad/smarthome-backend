@@ -290,18 +290,69 @@ export class MqttProvider implements IDeviceProvider {
           nextCfg.fanSpeed = String(parsed.fanSpeed ?? parsed.fan_mode).toUpperCase();
         }
         if (parsed.humidity !== undefined) nextCfg.humidity = Number(parsed.humidity);
+        // Energy & Water Monitor telemetry fields
+        const rawPowerWatts = parsed.powerWatts ?? parsed.watts ?? (typeof parsed.power === 'number' ? parsed.power : undefined);
+        if (rawPowerWatts !== undefined) {
+          nextCfg.powerWatts = Number(rawPowerWatts);
+          nextStatus = 'ONLINE';
+        }
+        const rawVoltage = parsed.voltageVolts ?? parsed.voltage;
+        if (rawVoltage !== undefined) nextCfg.voltageVolts = Number(rawVoltage);
+        const rawCurrent = parsed.currentAmperes ?? parsed.current;
+        if (rawCurrent !== undefined) nextCfg.currentAmperes = Number(rawCurrent);
+        const rawEnergy = parsed.energyKwh ?? parsed.energy;
+        if (rawEnergy !== undefined) {
+          nextCfg.energyKwh = Number(rawEnergy);
+          nextStatus = 'ONLINE';
+        }
+        const rawFlow = parsed.flowRateLpm ?? parsed.flow_rate;
+        if (rawFlow !== undefined) {
+          nextCfg.flowRateLpm = Number(rawFlow);
+          nextStatus = 'ONLINE';
+        }
+        const rawCubic = parsed.waterCubicMeters ?? parsed.water_m3;
+        if (rawCubic !== undefined) {
+          nextCfg.waterCubicMeters = Number(rawCubic);
+          nextStatus = 'ONLINE';
+        }
+        const rawLiters = parsed.waterLiters ?? parsed.liters;
+        if (rawLiters !== undefined) nextCfg.waterLiters = Number(rawLiters);
+
         if (parsed.lockState !== undefined) {
           nextCfg.lockState = String(parsed.lockState).toUpperCase();
           nextStatus = nextCfg.lockState;
         }
+        const rawPosition = parsed.position ?? parsed.current_position;
+        if (rawPosition !== undefined && !Number.isNaN(Number(rawPosition))) {
+          const pos = Math.max(0, Math.min(100, Math.round(Number(rawPosition))));
+          nextCfg.position = pos;
+          nextCfg.power = pos > 0;
+          nextStatus = pos > 0 ? 'ON' : 'OFF';
+        }
+        if (parsed.command !== undefined) {
+          nextCfg.command = String(parsed.command).toUpperCase();
+        }
       } else {
-        // Raw string payload ("ON", "OFF", "LOCKED", "UNLOCKED", or numeric sensor)
+        // Raw string payload ("ON", "OFF", "LOCKED", "UNLOCKED", "OPEN", "CLOSE", "STOP", or numeric sensor)
         if (upper === 'ON' || upper === 'TRUE' || upper === '1') {
           nextCfg.power = true;
           nextStatus = 'ON';
         } else if (upper === 'OFF' || upper === 'FALSE' || upper === '0') {
           nextCfg.power = false;
           nextStatus = 'OFF';
+        } else if (upper === 'OPEN') {
+          nextCfg.position = 100;
+          nextCfg.command = 'OPEN';
+          nextCfg.power = true;
+          nextStatus = 'ON';
+        } else if (upper === 'CLOSE' || upper === 'CLOSED') {
+          nextCfg.position = 0;
+          nextCfg.command = 'CLOSE';
+          nextCfg.power = false;
+          nextStatus = 'OFF';
+        } else if (upper === 'STOP') {
+          nextCfg.command = 'STOP';
+          nextStatus = 'ONLINE';
         } else if (upper === 'LOCKED' || upper === 'LOCK') {
           nextCfg.lockState = 'LOCKED';
           nextStatus = 'LOCKED';
@@ -309,8 +360,17 @@ export class MqttProvider implements IDeviceProvider {
           nextCfg.lockState = 'UNLOCKED';
           nextStatus = 'UNLOCKED';
         } else if (!Number.isNaN(Number(trimmed))) {
-          nextCfg.temperature = Number(trimmed);
-          nextStatus = 'ONLINE';
+          const numVal = Number(trimmed);
+          if (device.type === 'SMART_CURTAIN' || existingCfg.position !== undefined) {
+            const pos = Math.max(0, Math.min(100, Math.round(numVal)));
+            nextCfg.position = pos;
+            nextCfg.command = pos > 0 ? 'OPEN' : 'CLOSE';
+            nextCfg.power = pos > 0;
+            nextStatus = pos > 0 ? 'ON' : 'OFF';
+          } else {
+            nextCfg.temperature = numVal;
+            nextStatus = 'ONLINE';
+          }
         }
       }
 
@@ -570,24 +630,51 @@ export class MqttProvider implements IDeviceProvider {
       if (payload.fanSpeed !== undefined) {
         nextConfig.fanSpeed = String(payload.fanSpeed).toUpperCase();
       }
+      if (payload.command !== undefined) {
+        const cmd = String(payload.command).toUpperCase();
+        nextConfig.command = cmd;
+        if (cmd === 'OPEN' && payload.position === undefined) {
+          nextConfig.position = 100;
+          nextConfig.power = true;
+          nextStatus = 'ON';
+        } else if (cmd === 'CLOSE' && payload.position === undefined) {
+          nextConfig.position = 0;
+          nextConfig.power = false;
+          nextStatus = 'OFF';
+        }
+      }
+      if (payload.position !== undefined) {
+        const pos = Math.max(0, Math.min(100, Math.round(Number(payload.position))));
+        nextConfig.position = pos;
+        nextConfig.power = pos > 0;
+        nextStatus = pos > 0 ? 'ON' : 'OFF';
+        if (payload.command === undefined) {
+          nextConfig.command = pos > 0 ? 'OPEN' : 'CLOSE';
+        }
+      }
       const isPowerOn = Boolean(nextConfig.power ?? nextStatus === 'ON');
-      outgoingMessage = JSON.stringify({
-        state: isPowerOn ? 'ON' : 'OFF',
-        power: isPowerOn,
-        ...(nextConfig.mode
-          ? {
-              mode:
-                String(nextConfig.mode).toUpperCase() === 'FAN'
-                  ? 'fan_only'
-                  : String(nextConfig.mode).toLowerCase(),
-            }
-          : {}),
-        ...(nextConfig.fanSpeed ? { fanSpeed: String(nextConfig.fanSpeed).toLowerCase() } : {}),
-        ...(nextConfig.targetTemperature !== undefined
-          ? { targetTemperature: nextConfig.targetTemperature }
-          : {}),
-        ...(nextConfig.brightness !== undefined ? { brightness: nextConfig.brightness } : {}),
-      });
+      outgoingMessage =
+        pConfig.payloadFormat === 'RAW' && nextConfig.command
+          ? String(nextConfig.command)
+          : JSON.stringify({
+              state: isPowerOn ? 'ON' : 'OFF',
+              power: isPowerOn,
+              ...(nextConfig.mode
+                ? {
+                    mode:
+                      String(nextConfig.mode).toUpperCase() === 'FAN'
+                        ? 'fan_only'
+                        : String(nextConfig.mode).toLowerCase(),
+                  }
+                : {}),
+              ...(nextConfig.fanSpeed ? { fanSpeed: String(nextConfig.fanSpeed).toLowerCase() } : {}),
+              ...(nextConfig.targetTemperature !== undefined
+                ? { targetTemperature: nextConfig.targetTemperature }
+                : {}),
+              ...(nextConfig.brightness !== undefined ? { brightness: nextConfig.brightness } : {}),
+              ...(nextConfig.position !== undefined ? { position: nextConfig.position } : {}),
+              ...(nextConfig.command ? { command: nextConfig.command } : {}),
+            });
     }
 
     const client = this.getOrCreateClient(brokerUrl, pConfig.username, pConfig.password);

@@ -201,6 +201,13 @@ export class VirtualDeviceProvider implements IDeviceProvider {
               updatesToApply.lockState = updatesToApply.status;
             }
           }
+          if (updatesToApply.command !== undefined && updatesToApply.position === undefined) {
+            const cmd = String(updatesToApply.command).toUpperCase();
+            if (cmd === 'OPEN') updatesToApply.position = 100;
+            else if (cmd === 'CLOSE') updatesToApply.position = 0;
+          } else if (updatesToApply.position !== undefined && updatesToApply.command === undefined) {
+            updatesToApply.command = Number(updatesToApply.position) > 0 ? 'OPEN' : 'CLOSE';
+          }
 
           // Strip metadata keys so capability validation succeeds
           delete updatesToApply.status;
@@ -230,6 +237,9 @@ export class VirtualDeviceProvider implements IDeviceProvider {
     }
     if (updatesToApply.lockState !== undefined) {
       nextStatus = updatesToApply.lockState;
+    }
+    if (updatesToApply.position !== undefined && capabilities.some((c) => c.property === 'position')) {
+      nextStatus = Number(updatesToApply.position) > 0 ? 'ON' : 'OFF';
     }
 
     const mergedConfig = {
